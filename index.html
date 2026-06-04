@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tokaji Bringatúra - Digitális Pecsételő</title>
+    
+    <!-- Tailwind CSS v4 -->
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    
+    <!-- Leaflet.js -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        #map { height: 500px; width: 100%; border-radius: 1rem; z-index: 1; box-shadow: inset 0 2px 4px rgba(0,0,0,0.06); }
+        input:focus, button:focus { outline: none; }
+        
+        /* Egyedi Tokaj-stílusú meleg borostyán/arany és zöldes háttér textúra/gradiens */
+        .tokaj-bg {
+            background-color: #fcfaf2;
+            background-image: radial-gradient(at 0% 0%, hsla(43,85%,95%,1) 0px, transparent 50%),
+                              radial-gradient(at 100% 100%, hsla(142,50%,94%,1) 0px, transparent 50%);
+        }
+        
+        /* Pecsét animáció */
+        @keyframes stamp-bounce {
+            0% { transform: scale(3); opacity: 0; }
+            80% { transform: scale(0.9); opacity: 0.9; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .stamp-animated {
+            animation: stamp-bounce 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+        }
+    </style>
+</head>
+<body class="tokaj-bg font-sans min-h-screen flex flex-col select-none text-gray-800">
+
+    <header class="bg-emerald-700 text-white p-4 shadow-lg flex justify-between items-center sticky top-0 z-50 border-b border-emerald-800">
+        <h1 class="text-xl font-bold flex items-center gap-2 tracking-wide">
+            🍇 <span class="bg-amber-500 text-emerald-950 px-2 py-0.5 rounded-md text-sm font-black uppercase">Tokaj</span> Bringatúra
+        </h1>
+        <div id="user-status" class="text-xs bg-emerald-800 border border-emerald-600/50 px-3 py-1.5 rounded-xl font-semibold shadow-sm hidden"></div>
+    </header>
+
+    <main class="flex-1 max-w-4xl w-full mx-auto p-4 space-y-4">
+        
+        <!-- LOGIN PANEL -->
+        <div id="login-panel" class="bg-white/90 backdrop-blur-md p-8 rounded-2xl shadow-xl text-center max-w-md mx-auto mt-12 border border-amber-100">
+            <div class="w-16 h-16 bg-amber-100 rounded-full flex items-center justify-center mx-auto mb-4 text-2xl">🚴‍♂️</div>
+            <h2 class="text-2xl font-black text-gray-950 mb-1 tracking-tight">Digitális Pecsételő</h2>
+            <p class="text-gray-600 text-sm mb-6">Lépj be a neveddel a túra igazolásához és a fotós pecsételéshez!</p>
+            
+            <form id="login-form" onsubmit="login(event)" class="space-y-4">
+                <input type="text" id="username-input" placeholder="Teljes neved (pl. Minta János)" 
+                       autocorrect="off" autocapitalize="words" autocomplete="name" required
+                       class="border-2 border-gray-200 bg-gray-50/50 p-3.5 rounded-xl w-full text-base font-medium focus:border-emerald-600 focus:bg-white transition-all shadow-sm">
+                <button type="submit" 
+                        class="w-full bg-emerald-600 active:bg-emerald-800 text-white py-3.5 px-4 rounded-xl font-bold shadow-md hover:shadow-lg transition-all cursor-pointer text-center block touch-manipulation text-lg">
+                    Túra Megkezdése 🚀
+                </button>
+            </form>
+            <p id="error-display" class="text-red-500 text-xs mt-3 hidden font-semibold"></p>
+        </div>
+
+        <!-- MAIN CONTENT (RÉSZTVEVŐI FELÜLET) -->
+        <div id="main-content" class="hidden space-y-4">
+            
+            <!-- MAP CONTAINER -->
+            <div class="bg-white p-3 rounded-2xl shadow-md border border-gray-100">
+                <div id="map"></div>
+            </div>
+
+            <!-- STAMP PANEL (AKTUÁLIS PECSÉTELÉS) -->
+            <div id="stamp-panel" class="hidden bg-amber-50/90 backdrop-blur-md p-6 rounded-2xl shadow-lg border-2 border-amber-500/40 relative overflow-hidden">
+                <div class="absolute -right-4 -bottom-4 text-7xl opacity-10 pointer-events-none select-none">📸</div>
+                <h3 id="stamp-title" class="text-xl font-black text-amber-950 mb-1">Pecsételőhely</h3>
+                <p class="text-xs text-amber-800 font-medium mb-4">Igazold a látogatásod egy helyszíni fotóval!</p>
+                
+                <div class="space-y-4">
+                    <input type="file" id="photo-input" accept="image/*" capture="environment" onchange="previewPhoto()"
+                           class="block w-full text-sm text-gray-500 file:mr-4 file:py-2.5 file:px-5 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-emerald-600 file:text-white hover:file:bg-emerald-700 file:cursor-pointer">
+                    
+                    <div id="photo-preview" class="hidden mt-2 bg-white p-2 rounded-xl border border-amber-200">
+                        <p class="text-xs font-bold text-amber-900 mb-1.5 flex items-center gap-1">✨ Elkészült igazoló kép:</p>
+                        <img id="preview-img" src="" class="max-h-52 rounded-lg shadow-sm mx-auto object-cover">
+                    </div>
+
+                    <div class="flex gap-2">
+                        <button onclick="submitStamp()" class="flex-1 bg-emerald-600 active:bg-emerald-800 text-white font-bold py-3.5 px-4 rounded-xl shadow transition-all cursor-pointer touch-manipulation text-center">
+                            Pecsét elhelyezése 📸
+                        </button>
+                        <button onclick="closeStampPanel()" class="bg-gray-200 active:bg-gray-300 text-gray-700 font-bold py-3.5 px-4 rounded-xl transition-all cursor-pointer touch-manipulation">
+                            Mégse
+                        </button>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- PROGRESS BAR AND STATS -->
+            <div class="bg-white p-5 rounded-2xl shadow-md border border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div class="flex-1 space-y-1">
+                    <h3 class="font-bold text-sm text-gray-500 uppercase tracking-wider">Saját haladásod:</h3>
+                    <div class="w-full bg-gray-100 rounded-full h-4 overflow-hidden border border-gray-200/50 p-0.5">
+                        <div id="progress-bar" class="bg-gradient-to-r from-emerald-500 to-teal-600 h-full rounded-full transition-all duration-500" style="width: 0%"></div>
+                    </div>
+                    <p id="progress-text" class="text-sm text-gray-700 font-bold pt-0.5">0 / 10 pecsételőhely teljesítve</p>
+                </div>
+                
+                <div class="flex items-center justify-between md:justify-end gap-4 border-t md:border-t-0 pt-3 md:pt-0 border-gray-100">
+                    <button onclick="logout()" class="text-xs text-red-500 font-bold hover:underline cursor-pointer py-2 touch-manipulation">
+                        Kijelentkezés / Új név
+                    </button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <footer class="text-center p-4 text-xs text-gray-400 font-medium">
+        Tokaji Bringatúra Digitális Igazolófüzet &copy; 2026
+    </footer>
+
+    <script>
+        // Beépített fix pecsételőpontok koordinátái és egyedi nevei
+        const checkpoints = [
+            { id: 1, lat: 48.146694, lng: 21.385116, name: "1. Pecsételőpont - Bodrog-part" },
+            { id: 2, lat: 48.148963, lng: 21.373421, name: "2. Pecsételőpont - Szőlőskert Panoráma" },
+            { id: 3, lat: 48.155750, lng: 21.357530, name: "3. Pecsételőpont - Lebuj Kanyar" },
+            { id: 4, lat: 48.131144, lng: 21.346995, name: "4. Pecsételőpont - Tarcali elágazás" },
+            { id: 5, lat: 48.127655, lng: 21.349076, name: "5. Pecsételőpont - Áldó Krisztus szobor" },
+            { id: 6, lat: 48.104887, lng: 21.363549, name: "6. Pecsételőpont - Tokaj-Hegyalja kapuja" },
+            { id: 7, lat: 48.109770, lng: 21.398298, name: "7. Pecsételőpont - Tiszalök felé" },
+            { id: 8, lat: 48.112204, lng: 21.405245, name: "8. Pecsételőpont - Tiszai ártér" },
+            { id: 9, lat: 48.120026, lng: 21.413225, name: "9. Pecsételőpont - Finomító dűlő" },
+            { id: 10, lat: 48.130554, lng: 21.409706, name: "10. Pecsételőpont - Tokaj Főtér Cél" }
+        ];
+
+        // A feltöltött GPX útvonalból kiolvasott, optimalizált nyomvonal pontjai
+        const gpxTrackPoints = [[48.132102, 21.403986], [48.131982, 21.404267], [48.13198, 21.404449], [48.13204, 21.404577], [48.13213, 21.404691], [48.13225, 21.40488], [48.132448, 21.405033], [48.132533, 21.404901], [48.132668, 21.404655], [48.132846, 21.404213], [48.133009, 21.403715], [48.133279, 21.403271], [48.133425, 21.403129], [48.13384, 21.402889], [48.134187, 21.402722], [48.134757, 21.402478], [48.135224, 21.402274], [48.135805, 21.401963], [48.136235, 21.401728], [48.136918, 21.401381], [48.137489, 21.401111], [48.13811, 21.400791], [48.138265, 21.400706], [48.13877, 21.400424], [48.139502, 21.400063], [48.13996, 21.399808], [48.140493, 21.399332], [48.140751, 21.398992], [48.141019, 21.398333], [48.141355, 21.397284], [48.141514, 21.396865], [48.141824, 21.396074], [48.142172, 21.395215], [48.142391, 21.394741], [48.142686, 21.39409], [48.143115, 21.393146], [48.143609, 21.392089], [48.144011, 21.391172], [48.144351, 21.39046], [48.144656, 21.389801], [48.144976, 21.389108], [48.145274, 21.388448], [48.145438, 21.388087], [48.145718, 21.387478], [48.146167, 21.386481], [48.146703, 21.385373], [48.147056, 21.38462], [48.147548, 21.383577], [48.147904, 21.382696], [48.148034, 21.382123], [48.147962, 21.381299], [48.1477, 21.380381], [48.147503, 21.379219], [48.147452, 21.378655], [48.147566, 21.377982], [48.147749, 21.377026], [48.148228, 21.375719], [48.14847, 21.375231], [48.148657, 21.374885], [48.148996, 21.374365], [48.149074, 21.373552], [48.149123, 21.37212], [48.149173, 21.371489], [48.149259, 21.370683], [48.149245, 21.369827], [48.149154, 21.369092], [48.149272, 21.368192], [48.149365, 21.367457], [48.149612, 21.366391], [48.149761, 21.365685], [48.149967, 21.364953], [48.150843, 21.364086], [48.151373, 21.363868], [48.152548, 21.363422], [48.153082, 21.363204], [48.153682, 21.362969], [48.154359, 21.362674], [48.154972, 21.362427], [48.155215, 21.362299], [48.155557, 21.362028], [48.15569, 21.361758], [48.155751, 21.361694], [48.156048, 21.361533], [48.15646, 21.361318], [48.156971, 21.360994], [48.157363, 21.360775], [48.157614, 21.360662], [48.157729, 21.360557], [48.157726, 21.360218], [48.157888, 21.360413], [48.158063, 21.36057], [48.15825, 21.360731], [48.158428, 21.360871], [48.158886, 21.361117], [48.159009, 21.361191], [48.159143, 21.361281], [48.159244, 21.36137], [48.159478, 21.361609], [48.159986, 21.362269], [48.160472, 21.362972], [48.160807, 21.363383], [48.1612, 21.363837], [48.161374, 21.363953], [48.161785, 21.364331], [48.162132, 21.364639], [48.162301, 21.364746], [48.162628, 21.364905], [48.163241, 21.365091], [48.163406, 21.365101], [48.163413, 21.364949], [48.16349, 21.364324], [48.163445, 21.363923], [48.163281, 21.363614], [48.16306, 21.363295], [48.162871, 21.363146], [48.162593, 21.362979], [48.162376, 21.362569], [48.162369, 21.362244], [48.162285, 21.362006], [48.162095, 21.361779], [48.161868, 21.361656], [48.16155, 21.361453], [48.161346, 21.361227], [48.161029, 21.360867], [48.160739, 21.360529], [48.160425, 21.360221], [48.159976, 21.360031], [48.15936, 21.359944], [48.158844, 21.359671], [48.158475, 21.359479], [48.158317, 21.359334], [48.158476, 21.359001], [48.158681, 21.358516], [48.158791, 21.358182], [48.158786, 21.357736], [48.1582, 21.357469], [48.157806, 21.357291], [48.157371, 21.357101], [48.156983, 21.356917], [48.156566, 21.356651], [48.156179, 21.356396], [48.156007, 21.356462], [48.155848, 21.357086], [48.155745, 21.357506], [48.155707, 21.357485], [48.155502, 21.357345], [48.155222, 21.357181], [48.154712, 21.356948], [48.15452, 21.35688], [48.153991, 21.356635], [48.153528, 21.356431], [48.153157, 21.356313], [48.152711, 21.356206], [48.152268, 21.356206], [48.151776, 21.35623], [48.151415, 21.356188], [48.151036, 21.356055], [48.150766, 21.355923], [48.150578, 21.355841], [48.150179, 21.355673], [48.149811, 21.355474], [48.149543, 21.355311], [48.149115, 21.355023], [48.148906, 21.354856], [48.148596, 21.354623], [48.148092, 21.354066], [48.147739, 21.353545], [48.147448, 21.353049], [48.147074, 21.352304], [48.146814, 21.351746], [48.146607, 21.351235], [48.146435, 21.350759], [48.146242, 21.350179], [48.146075, 21.349608], [48.145863, 21.348868], [48.14556, 21.347853], [48.14531, 21.347077], [48.145055, 21.346365], [48.144716, 21.345569], [48.144469, 21.345107], [48.144108, 21.344557], [48.143619, 21.344114], [48.142936, 21.343921], [48.141965, 21.344028], [48.141407, 21.344219], [48.140657, 21.344456], [48.13985, 21.344636], [48.139405, 21.344723], [48.139014, 21.344786], [48.138521, 21.344965], [48.137928, 21.345263], [48.13739, 21.345591], [48.136587, 21.346044], [48.13623, 21.346121], [48.135813, 21.34608], [48.135192, 21.345637], [48.134888, 21.344978], [48.134497, 21.344103], [48.134162, 21.343328], [48.133837, 21.342599], [48.133606, 21.342096], [48.133522, 21.341985], [48.133268, 21.342751], [48.133017, 21.343431], [48.132947, 21.343636], [48.132909, 21.343776], [48.132857, 21.343858], [48.132952, 21.343976], [48.132948, 21.344095], [48.132898, 21.34432], [48.132798, 21.34457], [48.132554, 21.345], [48.132438, 21.345186], [48.132248, 21.345451], [48.13197, 21.345751], [48.131832, 21.345916], [48.131725, 21.346099], [48.131422, 21.346537], [48.131238, 21.346782], [48.131145, 21.346893], [48.130888, 21.347102], [48.13066, 21.347165], [48.130518, 21.347206], [48.130012, 21.347353], [48.129646, 21.347509], [48.129266, 21.347738], [48.129077, 21.347938], [48.128935, 21.347943], [48.128771, 21.348234], [48.128688, 21.348623], [48.128647, 21.348703], [48.128363, 21.348738], [48.128007, 21.348889], [48.127934, 21.348967], [48.127784, 21.349053], [48.127451, 21.349154], [48.12729, 21.34917], [48.126974, 21.349132], [48.126477, 21.34924], [48.126061, 21.349353], [48.125803, 21.349499], [48.125713, 21.349594], [48.125543, 21.349749], [48.125233, 21.349925], [48.125032, 21.349995], [48.124448, 21.350109], [48.123909, 21.350185], [48.123323, 21.350307], [48.122883, 21.350426], [48.121931, 21.35052], [48.121391, 21.350597], [48.121097, 21.350544], [48.120687, 21.350867], [48.120454, 21.351035], [48.12025, 21.3512], [48.120029, 21.351374], [48.119555, 21.351713], [48.118881, 21.3522], [48.118262, 21.352657], [48.117492, 21.353195], [48.117097, 21.35348], [48.116566, 21.353822], [48.115785, 21.354281], [48.115385, 21.354419], [48.115266, 21.354987], [48.115118, 21.355233], [48.11452, 21.355312], [48.114056, 21.355219], [48.113472, 21.355175], [48.112665, 21.355368], [48.112225, 21.355539], [48.111534, 21.355879], [48.110774, 21.356495], [48.110439, 21.356812], [48.109804, 21.357218], [48.10938, 21.357408], [48.10891, 21.357674], [48.108281, 21.358175], [48.108083, 21.358477], [48.107702, 21.359356], [48.10733, 21.360302], [48.10708, 21.36117], [48.106873, 21.361991], [48.10667, 21.362837], [48.106348, 21.364029], [48.106213, 21.364523], [48.106112, 21.364647], [48.105841, 21.364495], [48.105536, 21.364144], [48.104911, 21.363571], [48.104829, 21.36358], [48.104783, 21.363765], [48.104691, 21.364163], [48.104541, 21.364702], [48.104427, 21.365064], [48.104262, 21.365585], [48.104056, 21.366283], [48.103865, 21.366958], [48.103671, 21.367722], [48.103327, 21.368958], [48.102893, 21.369806], [48.102382, 21.370544], [48.101737, 21.371469], [48.101316, 21.372117], [48.101096, 21.372972], [48.101097, 21.373855], [48.101277, 21.374944], [48.101346, 21.376249], [48.101333, 21.377292], [48.101151, 21.378616], [48.100874, 21.379397], [48.100653, 21.380521], [48.100575, 21.381352], [48.100585, 21.381776], [48.10065, 21.382184], [48.101067, 21.383386], [48.101357, 21.384169], [48.101879, 21.385327], [48.10215, 21.386358], [48.102429, 21.387617], [48.102725, 21.388643], [48.103291, 21.38958], [48.103856, 21.390354], [48.104482, 21.391345], [48.104788, 21.392064], [48.105088, 21.393161], [48.105339, 21.394136], [48.105686, 21.395277], [48.105986, 21.396523], [48.106188, 21.39791], [48.106256, 21.39836], [48.106266, 21.399075], [48.106305, 21.39994], [48.106342, 21.400557], [48.106477, 21.400473], [48.106902, 21.400082], [48.107252, 21.399779], [48.107422, 21.399616], [48.107766, 21.399269], [48.107878, 21.39919], [48.108072, 21.399011], [48.108274, 21.398792], [48.108504, 21.398647], [48.108911, 21.398545], [48.109167, 21.398485], [48.109382, 21.398419], [48.109601, 21.398353], [48.109661, 21.398339], [48.10975, 21.39845], [48.109857, 21.3991], [48.109889, 21.399722], [48.109909, 21.40003], [48.109982, 21.400805], [48.110068, 21.401758], [48.110392, 21.402303], [48.110634, 21.402812], [48.11073, 21.403095], [48.110831, 21.403392], [48.111178, 21.403891], [48.111557, 21.404396], [48.111965, 21.405023], [48.112157, 21.405229], [48.112198, 21.405273], [48.112301, 21.40508], [48.112189, 21.405142], [48.112331, 21.405013], [48.112032, 21.405446], [48.112239, 21.405378], [48.112533, 21.405765], [48.112742, 21.406045], [48.112927, 21.406317], [48.113477, 21.407202], [48.113777, 21.4077], [48.114215, 21.40823], [48.114607, 21.408412], [48.115091, 21.408778], [48.115373, 21.40905], [48.115713, 21.409431], [48.1158, 21.409897], [48.115881, 21.410762], [48.116033, 21.411286], [48.116203, 21.411805], [48.116125, 21.412006], [48.116035, 21.412277], [48.116124, 21.412962], [48.116249, 21.413227], [48.116332, 21.413627], [48.116451, 21.413994], [48.116559, 21.414207], [48.116796, 21.414118], [48.117018, 21.414034], [48.117182, 21.413959], [48.117777, 21.413798], [48.118169, 21.413697], [48.118732, 21.413583], [48.119146, 21.413561], [48.119581, 21.413392], [48.11989, 21.413289], [48.120106, 21.413204], [48.120826, 21.412928], [48.12132, 21.412741], [48.121881, 21.412595], [48.122578, 21.412769], [48.123231, 21.412705], [48.123974, 21.412654], [48.124389, 21.412614], [48.125684, 21.412398], [48.125874, 21.412347], [48.126062, 21.412316], [48.126404, 21.412274], [48.126744, 21.412218], [48.126839, 21.412056], [48.127103, 21.41197], [48.127738, 21.41173], [48.128435, 21.411605], [48.129069, 21.411531], [48.129378, 21.411524], [48.129526, 21.411436], [48.129785, 21.411206], [48.130097, 21.410844], [48.130536, 21.410213], [48.130683, 21.409819], [48.130584, 21.409272], [48.130829, 21.408711], [48.131141, 21.408202], [48.131538, 21.407267], [48.131741, 21.406562], [48.132131, 21.405651], [48.13244, 21.405069], [48.132434, 21.404964], [48.132531, 21.404758], [48.132731, 21.40423], [48.132935, 21.40369], [48.132759, 21.403367], [48.132478, 21.403258], [48.13238, 21.403257]];
+
+        let map;
+        let user = "";
+        let userStamps = {};
+        let activeCheckpointId = null;
+        let markersMap = {};
+
+        window.onload = function() {
+            try { loadStorage(); } catch(e) {}
+            initMap();
+            checkLogin();
+        };
+
+        function initMap() {
+            // Inicializálás egy alapértelmezett ponton, de utána azonnal a trackre ugrunk
+            map = L.map('map', { tap: false, maxZoom: 18 }).setView([48.132101, 21.403986], 13);
+
+            // Letisztultabb térképréteg, ami kiemeli a pontokat és az arculatot
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap'
+            }).addTo(map);
+
+            // A hivatalos GPX nyomvonal felrajzolása
+            if (gpxTrackPoints.length > 0) {
+                const trackLine = L.polyline(gpxTrackPoints, {
+                    color: '#047857', // Esztétikus zöld (emerald-700)
+                    weight: 6,
+                    opacity: 0.9,
+                    lineJoin: 'round',
+                    shadowBlur: 3,
+                    shadowColor: '#000',
+                    shadowOpacity: 0.2
+                }).addTo(map);
+
+                // AUTOMATIKUS RÁKÖZELÍTÉS A BRINGA ÚTVONALRA (Nem mutatja az egész világot)
+                map.fitBounds(trackLine.getBounds(), { padding: [20, 20] });
+            }
+
+            renderCheckpoints();
+        }
+
+        function renderCheckpoints() {
+            if (!map) return;
+
+            // Tisztítás
+            Object.values(markersMap).forEach(m => map.removeLayer(m));
+            markersMap = {};
+
+            checkpoints.forEach((cp) => {
+                const isVisited = userStamps[cp.id];
+                
+                // BOROSTYÁN/ARANY PECSÉT STÍLUS (ha kész van, zöld pipa kör, ha nincs, klasszikus borostyán pecsét)
+                const iconHtml = isVisited 
+                    ? `<div class="stamp-animated" style="background: linear-gradient(135deg, #10b981, #059669); width:32px; height:32px; border-radius:50%; border:3.5px solid #fff; box-shadow: 0 4px 10px rgba(0,0,0,0.3); display:flex; items-center; justify-content:center; color:white; font-size:14px; font-weight:bold; line-height:25px; text-align:center;">✓</div>`
+                    : `<div style="background: linear-gradient(135deg, #f59e0b, #d97706); width:32px; height:32px; border-radius:50%; border:3.5px solid #fff; box-shadow: 0 4px 10px rgba(0,0,0,0.25); display:flex; items-center; justify-content:center; color:white; font-size:12px; font-weight:black; line-height:25px; text-align:center; font-family:serif; text-shadow: 1px 1px 0px rgba(0,0,0,0.2);"><sup>T</sup><sub>B</sub></div>`;
+
+                const icon = L.divIcon({
+                    className: 'custom-stamp-icon',
+                    html: iconHtml,
+                    iconSize: [32, 32],
+                    iconAnchor: [16, 16]
+                });
+
+                const marker = L.marker([cp.lat, cp.lng], { icon: icon }).addTo(map);
+                
+                // Felugró ablak tartalom
+                let popupContent = `<div class="p-1 text-center font-sans">
+                    <p class="font-bold text-gray-900 text-sm mb-1">${cp.name}</p>`;
+                if (isVisited) {
+                    popupContent += `<p class="text-emerald-600 font-bold text-xs flex items-center justify-center gap-1">🎉 Sikeresen lepecsételve!</p>
+                                     <button onclick="openStampPanelById(${cp.id})" class="mt-2 text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded font-semibold border hover:bg-gray-200 cursor-pointer">Fotó megtekintése</button>`;
+                } else {
+                    popupContent += `<button onclick="openStampPanelById(${cp.id})" class="mt-2 text-xs bg-emerald-600 text-white px-3 py-1.5 rounded-lg font-bold shadow hover:bg-emerald-700 cursor-pointer transition-all">Pecsételés most 📸</button>`;
+                }
+                popupContent += `</div>`;
+
+                marker.bindPopup(popupContent);
+                markersMap[cp.id] = marker;
+            });
+
+            updateProgress();
+        }
+
+        function openStampPanelById(id) {
+            const cp = checkpoints.find(c => c.id === id);
+            if (!cp) return;
+            map.closePopup();
+            
+            activeCheckpointId = cp.id;
+            document.getElementById('stamp-panel').classList.remove('hidden');
+            document.getElementById('stamp-title').innerText = cp.name;
+            
+            if (userStamps[cp.id]) {
+                document.getElementById('photo-preview').classList.remove('hidden');
+                document.getElementById('preview-img').src = userStamps[cp.id];
+            } else {
+                document.getElementById('photo-preview').classList.add('hidden');
+                document.getElementById('preview-img').src = "";
+                document.getElementById('photo-input').value = "";
+            }
+            
+            document.getElementById('stamp-panel').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function previewPhoto() {
+            const fileInput = document.getElementById('photo-input');
+            if (fileInput.files && fileInput.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    document.getElementById('photo-preview').classList.remove('hidden');
+                    document.getElementById('preview-img').src = e.target.result;
+                };
+                reader.readAsDataURL(fileInput.files[0]);
+            }
+        }
+
+        function submitStamp() {
+            const fileInput = document.getElementById('photo-input');
+            
+            // Ha van új fájl kiválasztva
+            if (fileInput.files && fileInput.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    userStamps[activeCheckpointId] = e.target.result;
+                    saveStorage();
+                    renderCheckpoints();
+                    document.getElementById('stamp-panel').classList.add('hidden');
+                };
+                reader.readAsDataURL(fileInput.files[0]);
+            } else if (userStamps[activeCheckpointId]) {
+                // Ha már volt kép és nem változott
+                document.getElementById('stamp-panel').classList.add('hidden');
+            } else {
+                alert("Kérlek, készíts vagy válassz ki egy fotót az igazoláshoz!");
+            }
+        }
+
+        function closeStampPanel() {
+            document.getElementById('stamp-panel').classList.add('hidden');
+        }
+
+        function updateProgress() {
+            const total = checkpoints.length;
+            const completed = Object.keys(userStamps).length;
+            const percentage = total > 0 ? (completed / total) * 100 : 0;
+
+            document.getElementById('progress-bar').style.width = `${percentage}%`;
+            document.getElementById('progress-text').innerText = `${completed} / ${total} pecsételőhely teljesítve`;
+            
+            if (completed === total && total > 0) {
+                document.getElementById('progress-text').innerHTML = `🎉 ${completed} / ${total} - Gratulálunk, teljesítetted a Tokaji kört!`;
+            }
+        }
+
+        function login(event) {
+            if (event) event.preventDefault();
+            
+            const nameInput = document.getElementById('username-input');
+            const name = nameInput.value.trim();
+            const errorDisplay = document.getElementById('error-display');
+            
+            if (name) {
+                try {
+                    user = name;
+                    localStorage.setItem('tokaj_user', user);
+                    
+                    const savedStamps = localStorage.getItem(`tokaj_stamps_${user}`);
+                    userStamps = savedStamps ? JSON.parse(savedStamps) : {};
+                    
+                    nameInput.blur(); 
+                    errorDisplay.classList.add('hidden');
+                    checkLogin();
+                    renderCheckpoints();
+                } catch (err) {
+                    errorDisplay.innerText = "Hiba történt a belépés során.";
+                    errorDisplay.classList.remove('hidden');
+                }
+            }
+        }
+
+        function logout() {
+            if(confirm("Biztosan kijelentkezel? A pecsétjeid nem vesznek el, ha később ugyanezzel a névvel lépsz vissza.")) {
+                user = "";
+                userStamps = {};
+                try { localStorage.removeItem('tokaj_user'); } catch(e){}
+                document.getElementById('username-input').value = "";
+                checkLogin();
+                renderCheckpoints();
+            }
+        }
+
+        function checkLogin() {
+            const userStatus = document.getElementById('user-status');
+            if (user && user !== "") {
+                document.getElementById('login-panel').classList.add('hidden');
+                document.getElementById('main-content').classList.remove('hidden');
+                userStatus.innerText = `👤 ${user}`;
+                userStatus.classList.remove('hidden');
+            } else {
+                document.getElementById('login-panel').classList.remove('hidden');
+                document.getElementById('main-content').classList.add('hidden');
+                userStatus.classList.add('hidden');
+                document.getElementById('stamp-panel').classList.add('hidden');
+            }
+            
+            setTimeout(() => { if(map) map.invalidateSize(); }, 300);
+        }
+
+        function saveStorage() {
+            try {
+                if (user && user !== "") {
+                    localStorage.setItem('tokaj_user', user);
+                    localStorage.setItem(`tokaj_stamps_${user}`, JSON.stringify(userStamps));
+                }
+            } catch(e) {}
+        }
+
+        function loadStorage() {
+            try {
+                const savedUser = localStorage.getItem('tokaj_user');
+                if (savedUser) {
+                    user = savedUser;
+                    const savedStamps = localStorage.getItem(`tokaj_stamps_${user}`);
+                    if (savedStamps) userStamps = JSON.parse(savedStamps);
+                }
+            } catch(e){}
+        }
+    </script>
+</body>
+</html>
